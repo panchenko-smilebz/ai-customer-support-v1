@@ -26,7 +26,10 @@ runner = asyncio.Runner()
 def handle_message(gmail: Gmail, message_id: str) -> None:
     event = db.start_event(message_id)
     if event is None:
-        gmail.add_label(message_id, PROCESSED_LABEL)
+        # Another process may still be working on it. Labeling it now would hide it
+        # from the next poll, so it would never be retried if that process fails.
+        if db.is_event_finished(message_id):
+            gmail.add_label(message_id, PROCESSED_LABEL)
         return
     try:
         status, result = process(gmail, message_id)

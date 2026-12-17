@@ -45,6 +45,14 @@ def start_event(gmail_message_id: str) -> dict | None:
         ).fetchone()
 
 
+def is_event_finished(gmail_message_id: str) -> bool:
+    with connect() as conn:
+        row = conn.execute(
+            "select status from events where gmail_message_id = %s", (gmail_message_id,)
+        ).fetchone()
+        return row is not None and row["status"] in ("processed", "skipped")
+
+
 def finish_event(event_id: int, status: str, result: dict) -> None:
     with connect() as conn:
         conn.execute(
