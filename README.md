@@ -4,34 +4,65 @@ An email support agent that reads a Gmail inbox, answers routine customer questi
 
 Small support teams answer the same questions over and over: which size to buy, how to fix a slow leak, how returns work. This project answers those in the customer's language. Refund requests, angry customers, and anything the knowledge base does not cover go to a colleague, and the customer gets a short acknowledgement.
 
-The sample setup is for Harbor & Pine, a home and outdoor store that sells paddle boards and shelving on Amazon.
+The sample setup is for Harbor & Pine, a fictional home and outdoor store that sells paddle boards and shelving on Amazon.
 
 ## How it works
 
 ```mermaid
-flowchart TD
-    A[Gmail inbox] -->|polled every N seconds| B{Automatic mail, our own mail,<br/>or thread already escalated?}
-    B -->|yes| S[Skip]
-    B -->|no| C[Classifier<br/>Claude Haiku]
-    C --> D{Needs a person,<br/>or has attachments?}
-    D -->|no| E[Support agent<br/>Claude Sonnet]
-    K[(Knowledge base<br/>Postgres)] --> E
-    E --> F{Python rules:<br/>safe to answer?}
-    F -->|yes| G[Send the reply]
-    D -->|yes| H[Send an acknowledgement,<br/>add the needs-human label]
-    F -->|no| H
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 45, "rankSpacing": 50}}}%%
+flowchart LR
+    inbox("📥 <b>Gmail inbox</b><br/>new message")
+    classifier("🔎 <b>Classifier</b><br/>Claude Haiku")
+    agent("💬 <b>Support agent</b><br/>Claude Sonnet")
+    rules("🐍 <b>Python rules</b><br/>final decision")
+    kb[("📚 <b>Knowledge base</b><br/>Postgres")]
+
+    skip("💤 <b>Skip</b><br/>no reply")
+    human("🙋 <b>Hand over to a person</b><br/>acknowledge and label")
+    reply("✅ <b>Send the reply</b><br/>in the same thread")
+
+    inbox --> classifier
+    inbox -->|"automatic or<br/>escalated"| skip
+    classifier -->|routine| agent
+    classifier -->|"sensitive or<br/>attachments"| human
+    kb -.-> agent
+    agent -->|draft| rules
+    rules -->|safe| reply
+    rules -->|not safe| human
+
+    classDef data fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef ai fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#4c1d95
+    classDef code fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#78350f
+    classDef good fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef person fill:#ffe4e6,stroke:#e11d48,stroke-width:2px,color:#881337
+    classDef muted fill:#f1f5f9,stroke:#64748b,stroke-width:2px,color:#334155
+
+    class inbox,kb data
+    class classifier,agent ai
+    class rules code
+    class reply good
+    class human person
+    class skip muted
 ```
 
-1. The **poller** looks for inbox messages without the `ai-processed` label.
+1. The **poller** looks for inbox messages without the `ai-processed` label. It skips automatic mail, the bot's own mail, and threads a person has taken over.
 2. The **classifier** picks a knowledge base section and flags emails that need a person.
 3. The **support agent** reads the relevant sections and drafts a reply. It also reports any product problem as structured data.
 4. **Python code makes the final decision.** The models propose, and [`app/ai/decide.py`](app/ai/decide.py) and [`app/ai/rules.py`](app/ai/rules.py) decide whether to send the draft or escalate.
 
-<!-- Screenshots: add the files to docs/images/, then uncomment.
-![Tickets tab with an open conversation](docs/images/dashboard-tickets.png)
-![Knowledge base editor](docs/images/dashboard-knowledge-base.png)
-![Gmail thread with an automatic reply](docs/images/gmail-reply.png)
--->
+## Screenshots
+
+The **Tickets** tab, with a question the bot answered by itself:
+
+![Tickets tab with a customer question about board size and the automatic reply](docs/images/dashboard-tickets.png)
+
+An escalated email in Gmail. The customer gets an acknowledgement, and the thread gets the `needs-human` label:
+
+![Gmail thread with an acknowledgement and the ai-processed and needs-human labels](docs/images/gmail-reply.png)
+
+The **Knowledge base** tab, where you edit what the bot knows:
+
+![Knowledge base editor with the entry "What is in the box" open](docs/images/dashboard-knowledge-base.png)
 
 ## Features
 
@@ -236,12 +267,14 @@ This runs the 18 emails in [`evals/golden_emails.py`](evals/golden_emails.py) th
 │   ├── pipeline.py       # Processing of one message
 │   └── poller.py         # Inbox polling loop
 ├── dashboard/            # React dashboard
+├── docs/images/          # README screenshots
 ├── evals/                # Sample emails and the eval runner
 ├── knowledge_base/       # Markdown source of the knowledge base
 ├── scripts/              # Gmail token, Gmail check, knowledge base seeding
 ├── supabase/             # Supabase config and SQL migrations
 ├── .github/workflows/    # Deployment on push to main
 ├── Dockerfile
+├── LICENSE
 └── docker-compose.yml
 ```
 
@@ -255,7 +288,7 @@ Compose publishes the app on `127.0.0.1` only. To open it to the internet, put i
 
 ## Status and limitations
 
-Version 0.1.0, an early version.
+Version 0.1.0. This is a learning project, not a production-ready product.
 
 - Emails with attachments are always escalated; the bot does not read attachments.
 - If processing fails after a reply was sent, the retry can send a second reply. A message gets up to 3 attempts.
@@ -267,4 +300,4 @@ Version 0.1.0, an early version.
 
 ## License
 
-No license has been chosen yet, so default copyright applies: the code is public to read, but no permission to reuse it is granted.
+Released under the [MIT License](LICENSE).
