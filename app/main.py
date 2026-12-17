@@ -1,4 +1,5 @@
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
@@ -8,10 +9,13 @@ from pydantic import BaseModel
 
 from app import db
 from app.config import settings
+from app.gmail import Gmail
 from app.poller import poll_once
 
 app = FastAPI(title="AI customer support")
 security = HTTPBasic(auto_error=False)
+# The pipeline's event loop can run only one email at a time, so polls must not overlap.
+poll_lock = threading.Lock()
 
 
 def require_login(credentials: HTTPBasicCredentials | None = Depends(security)) -> None:
@@ -72,7 +76,8 @@ def update_entry(entry_id: int, update: EntryUpdate) -> dict:
 
 @api.post("/poll")
 def poll() -> dict:
-    return {"messages": poll_once()}
+    with poll_lock:
+        return {"messages": poll_once(Gmail())}
 
 
 @app.get("/health")
