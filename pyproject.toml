@@ -1,7 +1,7 @@
 [project]
 name = "ai-customer-support-v1"
 version = "0.1.0"
-description = "Add your description here"
+description = "AI-powered email customer support automation with knowledge-grounded replies and human escalation."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

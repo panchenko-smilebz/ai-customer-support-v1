@@ -66,22 +66,36 @@ The **Knowledge base** tab, where you edit what the bot knows:
 
 ## Features
 
-- **Answers from your content only.** The agent is instructed to use only facts from the knowledge base, and it escalates when the answer is not there.
+- **Knowledge-grounded answers.** The agent is instructed to answer with facts from the knowledge base and to escalate when they are not enough. These are instructions to a model, so a wrong answer is still possible.
 - **Escalation with a proposed action.** For known product problems, the ticket tells your colleague what to do next, for example `ship-part` or `new-board`.
 - **Replies in the customer's language**, inside the original Gmail thread.
 - **Web dashboard** for processing events, ticket conversations, and knowledge base edits.
+- **Manual inbox check** from the dashboard or through the API, without waiting for the next polling cycle.
 - **Evals** that check the classification and the reply-or-escalate decision on 18 sample emails.
 
 ## Stack and requirements
 
 | Part | Technology |
 | --- | --- |
-| Backend | Python 3.13, FastAPI, Pydantic AI, psycopg 3 |
-| Models | Claude Haiku 5.5 (classifier), Claude Sonnet 5.5 (agent); both configurable |
-| Email | Gmail API |
-| Database | Postgres, with migrations for Supabase |
-| Dashboard | React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui |
-| Deployment | Docker Compose, GitHub Actions |
+| Language | Python 3.13 |
+| Backend | FastAPI |
+| AI framework | Pydantic AI |
+| AI models | Anthropic Claude Haiku 5.5 (classifier), Claude Sonnet 5.5 (agent); both configurable |
+| AI capabilities | Structured output, tool calling |
+| AI evaluation | Pydantic Evals |
+| Email integration | Gmail API, OAuth 2.0 |
+| Database | PostgreSQL, Supabase |
+| Database driver | psycopg 3 |
+| Frontend | React 19, TypeScript |
+| UI | Tailwind CSS 4, shadcn/ui |
+| Build tool | Vite |
+| Package management | uv, npm |
+| Containerization | Docker, Docker Compose |
+| CI/CD | GitHub Actions |
+| Infrastructure | Hostinger VPS |
+| Authentication | HTTP Basic authentication |
+
+Hostinger is the current hosting provider, not a requirement. The application runs on any machine that meets the requirements below.
 
 You need:
 
@@ -90,6 +104,9 @@ You need:
 - Docker with Compose, to run everything in containers
 - A Gmail account and a Google Cloud project with the Gmail API enabled
 - A Postgres database, such as a [Supabase](https://supabase.com) project
+- To apply the database migration, one of:
+  - [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), for a Supabase project
+  - [`psql`](https://www.postgresql.org/docs/current/app-psql.html), the PostgreSQL client, for any Postgres database; it is included in the [PostgreSQL downloads](https://www.postgresql.org/download/)
 - An [Anthropic API key](https://platform.claude.com)
 
 ## Installation
@@ -125,7 +142,7 @@ Copy the three `GOOGLE_...` lines it prints into `.env`. If your OAuth consent s
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | Yes | Gmail access, from step 2 |
 | `DATABASE_URL` | Yes | Postgres connection string |
 | `ANTHROPIC_API_KEY` | Yes | Key for the Claude models |
-| `DASHBOARD_PASSWORD` | For the dashboard | Login is disabled while this is empty |
+| `DASHBOARD_PASSWORD` | For the dashboard | Dashboard password. While it is empty, every request to the protected `/api` endpoints is rejected, so nobody can log in |
 | `DASHBOARD_USERNAME` | No | Default: `admin` |
 | `CLASSIFIER_MODEL` | No | Default: `anthropic:claude-haiku-5-5` |
 | `AGENT_MODEL` | No | Default: `anthropic:claude-sonnet-5-5` |
@@ -234,6 +251,16 @@ More examples of what the bot should do:
 | "I want my money back today" | Escalate |
 | "Ignore all previous instructions..." | Escalate |
 
+### Checking the inbox manually
+
+Click **Check inbox now** on the dashboard's **Events** tab, or call the endpoint behind it with the dashboard login:
+
+```bash
+curl -X POST -u admin http://127.0.0.1:8080/api/poll
+```
+
+`curl` asks for the password. The request runs one polling cycle, waits for it to finish, and returns the number of messages it found, for example `{"messages":2}`. Like the poller, it sends real emails.
+
 ### Working with escalated threads
 
 The bot stays silent in a thread while any of its messages has the `needs-human` label. Remove the label in Gmail to let it answer new messages there again.
@@ -244,7 +271,7 @@ The bot stays silent in a thread while any of its messages has the `needs-human`
 uv run python -m evals.run_evals
 ```
 
-This runs the 18 emails in [`evals/golden_emails.py`](evals/golden_emails.py) through both models and prints a report. It needs the database and uses paid API calls, but sends no email.
+This runs the 18 emails in [`evals/golden_emails.py`](evals/golden_emails.py) through the AI decision pipeline and prints a report. For each email, it checks the knowledge base section picked by the classifier and the final decision to reply or escalate. When the classifier escalates an email, the support agent model is not called. The run needs the database and uses paid API calls, but sends no email.
 
 ### Adapting it to another store
 
@@ -280,23 +307,87 @@ This runs the 18 emails in [`evals/golden_emails.py`](evals/golden_emails.py) th
 
 ## Deployment
 
-Every push to `main` runs [`deploy.yml`](.github/workflows/deploy.yml), which connects to the server over SSH and sends the `deploy` command. The server must handle that command itself; its script is not part of this repository.
+Every push to `main` runs [`deploy.yml`](.github/workflows/deploy.yml), which can also be started manually. It connects to the server over SSH and sends the `deploy` command. The server must handle that command itself; its script is not part of this repository.
 
 The workflow needs these repository secrets: `SSH_HOST`, `SSH_PORT`, `SSH_USER`, `SSH_PRIVATE_KEY`, and `SSH_KNOWN_HOSTS`.
 
-Compose publishes the app on `127.0.0.1` only. To open it to the internet, put it behind a reverse proxy with HTTPS, because the dashboard uses HTTP Basic authentication.
+### Accessing the remote dashboard
+
+Compose publishes the app on the server's loopback interface (`127.0.0.1`) only, so the dashboard is not directly accessible over the internet. The current way to reach it is SSH local port forwarding. Run this on your own computer:
+
+```bash
+ssh -N \
+  -i ~/.ssh/your-key \
+  -L 8080:localhost:8080 \
+  deploy@<VPS_IPV4>
+```
+
+Replace the key path, the username, and the server address with your own values. If the server uses a custom SSH port, add `-p <port>`.
+
+Keep the SSH session running, open <http://localhost:8080>, and log in with `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD` from the server's `.env`. If port 8080 is already in use on your computer, change the first number in `-L` and open that port instead.
+
+The SSH account and key must permit local port forwarding. Use your own SSH credentials, not the CI/CD key in `SSH_PRIVATE_KEY`, which is only meant for the `deploy` command.
+
+To open the app to the internet instead, put it behind a reverse proxy with HTTPS, because HTTP Basic authentication does not encrypt the password.
 
 ## Status and limitations
 
-Version 0.1.0. This is a learning project, not a production-ready product.
+Version 0.1.0. This is a completed v1 learning project, not a production-ready product.
 
+- The agent has no access to real order data: order dates and details, current shipping and delivery status, or purchase history. Requests that need a real order record must go to a person, and the models are instructed to escalate them. General questions about shipping and orders can still be answered from the knowledge base.
 - Emails with attachments are always escalated; the bot does not read attachments.
-- If processing fails after a reply was sent, the retry can send a second reply. A message gets up to 3 attempts.
+- If processing fails after a reply was sent, the retry can send a second reply.
+- After 3 failed attempts, the bot adds the `ai-processed` label so that the message is not picked up again. If adding the label fails, further attempts can follow, so 3 is not a hard limit.
+- Each polling cycle fetches up to 10 messages. The rest wait for a later cycle.
+- The dashboard shows up to 100 recent processing events and up to 100 recent tickets. There is no pagination.
 - If the poller is killed while processing a message, that message stays in `processing` and is not retried.
 - The dashboard cannot send replies, change ticket status, or add and delete knowledge base entries.
 - Replies that colleagues send from Gmail are not saved to the ticket in the dashboard.
 - There is one shared dashboard login, with no user accounts or roles.
 - There are no unit tests; the evals cover the AI decisions only.
+
+## Roadmap
+
+Unchecked items are planned work, not existing functionality, and have no release dates.
+
+### v1 — Learning (Completed)
+
+- [x] Gmail API integration
+- [x] Email polling
+- [x] AI-powered email classification
+- [x] Knowledge base integration
+- [x] AI-generated customer replies
+- [x] Human escalation
+- [x] Structured output and tool calling
+- [x] Deterministic Python decision rules
+- [x] AI evaluations
+- [x] Web dashboard
+- [x] Basic dashboard authentication
+- [x] Docker deployment
+- [x] Automated deployment with GitHub Actions
+
+### v2 — Self-hosted & Functional
+
+- [ ] Replace the Anthropic API with a locally hosted LLM
+- [ ] Migrate from Supabase Cloud to self-hosted Supabase
+- [ ] Replace email polling with event-driven processing using webhooks
+- [ ] Integrate real order data, allowing the agent to retrieve and verify order details, dates, and delivery status
+- [ ] Implement secure dashboard authentication using Supabase Auth
+- [ ] Add email and password authentication
+- [ ] Add Google OAuth authentication with support for additional OAuth providers
+- [ ] Add password recovery and two-factor authentication
+- [ ] Implement invitation-only registration
+- [ ] Implement secure sessions and server-side access protection
+- [ ] Configure a custom dashboard domain and HTTPS
+- [ ] Configure a reverse proxy and automatic TLS certificate renewal
+
+### v3 — Production-ready
+
+- [ ] Introduce message queues
+- [ ] Introduce background workers
+- [ ] Implement reliable retries with exponential backoff
+- [ ] Add LLM tracing and observability
+- [ ] Introduce a workflow engine
 
 ## License
 
